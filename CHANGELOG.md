@@ -1,3 +1,12 @@
+## [2.2.3](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.2...v2.2.3) (2026-11-28)
+
+
+### Bug Fixes
+
+*  Switch platform type for NASA_OUTDOOR_MAINEEV1-5 from number/slider to sensor ([dca92da](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/commit/dca92dabb678701803e0b91a0a6eecfd0d068205))
+
+fix:  Add state_class: measurement and unit_of_measurement: steps so Home Assistant records them as continuous numerical time series
+
 ## [2.2.2](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.1...v2.2.2) (2026-11-15)
 
 
