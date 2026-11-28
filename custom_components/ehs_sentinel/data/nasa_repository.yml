@@ -4973,9 +4973,10 @@ NASA_OUTDOOR_MAINEEV1:
   hass_opts:
     known: true
     default_platform: sensor
+    state_class: measurement
+    unit_of_measurement: steps
     platform:
-      type: number
-      mode: slider
+      type: sensor
     writable: false
   remarks: "An Electronic Expansion Valve, or EEV for short, is\xC2\_installed before\
     \ the evaporator in an air handler/coil and after the condenser in a heat pump.\
@@ -4989,9 +4990,10 @@ NASA_OUTDOOR_MAINEEV2:
   hass_opts:
     known: false
     default_platform: sensor
+    state_class: measurement
+    unit_of_measurement: steps
     platform:
-      type: number
-      mode: slider
+      type: sensor
     writable: false
   signed: false
   type: VAR
@@ -5001,9 +5003,10 @@ NASA_OUTDOOR_MAINEEV3:
   hass_opts:
     known: false
     default_platform: sensor
+    state_class: measurement
+    unit_of_measurement: steps
     platform:
-      type: number
-      mode: slider
+      type: sensor
     writable: false
   signed: false
   type: VAR
@@ -5013,9 +5016,10 @@ NASA_OUTDOOR_MAINEEV4:
   hass_opts:
     known: false
     default_platform: sensor
+    state_class: measurement
+    unit_of_measurement: steps
     platform:
-      type: number
-      mode: slider
+      type: sensor
     writable: false
   signed: false
   type: VAR
@@ -5025,9 +5029,10 @@ NASA_OUTDOOR_MAINEEV5:
   hass_opts:
     known: false
     default_platform: sensor
+    state_class: measurement
+    unit_of_measurement: steps
     platform:
-      type: number
-      mode: slider
+      type: sensor
     writable: false
   signed: false
   type: VAR
