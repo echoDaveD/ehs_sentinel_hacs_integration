@@ -1,3 +1,14 @@
+## [2.2.4](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.3...v2.2.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* prevent uninitialized zero target flow temp on startup ([#89](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/issues/89)) ([296e9b1](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/commit/296e9b1302df6b352573dc3ec9cfd2cd6233103f))
+
+Use None instead of 0 as fallback when reading target flow temperature keys in
+_handle_sollvl. Missing values are no longer published as 0 on restart while
+valid 0 values (such as in cooling mode) remain allowed when not None.
+
 ## [2.2.3](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.2...v2.2.3) (2026-11-28)
 
 
