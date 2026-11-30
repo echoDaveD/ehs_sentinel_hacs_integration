@@ -278,12 +278,12 @@ class MessageProcessor:
                 return self.value_store.get(key, {}).get('val', fallback)
             
             if str(nasa_opmode).upper() == 'AUTO':
-                vl_set = _stored_value('VAR_IN_TEMP_WATER_LAW_F', 0)
+                vl_set = _stored_value('VAR_IN_TEMP_WATER_LAW_F', None)
             elif str(nasa_opmode).upper() in ['HEAT', 'COOL']:
                 if nasa_power_zone1 == 'ON':
-                    vl_set = _stored_value('NASA_INDOOR_SETTEMP_WATEROUT', 0)
+                    vl_set = _stored_value('NASA_INDOOR_SETTEMP_WATEROUT', None)
                 elif nasa_power_zone2 == 'ON':
-                    vl_set = _stored_value('VAR_IN_TEMP_WATER_OUTLET_TARGET_ZONE2_F', 0)
+                    vl_set = _stored_value('VAR_IN_TEMP_WATER_OUTLET_TARGET_ZONE2_F', None)
                 else:
                     vl_set = None
             else: 
