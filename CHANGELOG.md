@@ -1,3 +1,10 @@
+## [2.2.5](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.4...v2.2.5) (2026-12-01)
+
+
+### Bug Fixes
+
+* add ModbusInterfaceModuleHomely to AddressClassEnum fix  [#88](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/issues/88) ([0a8e45a](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/commit/0a8e45a3d6b43b85935640e3ac693032069d4414))
+
 ## [2.2.4](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.3...v2.2.4) (2026-11-30)
 
 
