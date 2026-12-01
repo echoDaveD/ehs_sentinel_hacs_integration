@@ -26,7 +26,7 @@ class AddressClassEnum(Enum):
     PowerDivider = 0x5B
     OnOffController = 0x60
     WiFiKit = 0x62
-    ModbusInterfaceModule = 0x63
+    ModbusInterfaceModuleHomely = 0x63
     CentralController = 0x65
     DMS = 0x6A
     JIGTester = 0x80
