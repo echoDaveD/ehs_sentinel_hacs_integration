@@ -1,3 +1,10 @@
+## [2.2.6](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.5...v2.2.6) (2026-12-04)
+
+
+### Bug Fixes
+
+* handle invalid 'ffff' response in NASA_OUTDOOR_COMP1_ORDER_HZ processing ([#93](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/issues/93)) fixes [#91](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/issues/91) ([ed67bcc](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/commit/ed67bcc9be745641fee965f1dabd3056668bfa56))
+
 ## [2.2.5](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.4...v2.2.5) (2026-12-01)
 
 
