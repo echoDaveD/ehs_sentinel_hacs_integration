@@ -3853,6 +3853,8 @@ NASA_OUTDOOR_COMP1_ORDER_HZ:
   signed: false
   type: VAR
   dest_address_class: 'Outdoor'
+  invalid_raw_values:
+    - 'ffff'
 NASA_OUTDOOR_COMP1_RUNNING_TIME:
   address: '0x8405'
   description: OutdoorTableCompressorRunningTime 1
