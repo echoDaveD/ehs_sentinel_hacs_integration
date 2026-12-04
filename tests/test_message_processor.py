@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import yaml
+
 
 PROCESSOR_PATH = Path(__file__).resolve().parents[1] / "custom_components/ehs_sentinel/message_processor.py"
 
@@ -563,6 +565,30 @@ class DerivedSensorTests(unittest.IsolatedAsyncioTestCase):
 
         self.processor.coordinator.determine_value.assert_awaited_once_with(b"\x01", "NASA_TEST", 0)
         self.processor.protocol_message.assert_awaited_once_with("NASA_TEST", 1)
+
+    async def test_compressor_order_ignores_ffff_response_but_accepts_valid_value(self):
+        repository_path = PROCESSOR_PATH.parent / "data" / "nasa_repository.yml"
+        repository = yaml.safe_load(repository_path.read_text(encoding="utf-8"))
+        name = "NASA_OUTDOOR_COMP1_ORDER_HZ"
+        self.processor.coordinator.nasa_repo = {name: repository[name]}
+        self.processor.coordinator.determine_value = AsyncMock(
+            side_effect=lambda payload, _name, _type: int.from_bytes(payload, "big")
+        )
+        self.processor.protocol_message.side_effect = self.record_message
+        packet = SimpleNamespace(
+            packet_source_address_class=SimpleNamespace(name="Indoor"),
+            packet_messages=[SimpleNamespace(
+                packet_message=0x8236, packet_message_type=1, packet_payload=b"\x00\x32"
+            )],
+        )
+
+        await self.processor.process_message(packet)
+        packet.packet_messages[0].packet_payload = b"\xff\xff"
+        await self.processor.process_message(packet)
+
+        self.assertEqual(self.processor.value_store[name]["val"], 50)
+        self.processor.coordinator.determine_value.assert_awaited_once_with(b"\x00\x32", name, 1)
+        self.processor.protocol_message.assert_awaited_once_with(name, 50)
 
     async def test_decode_failure_does_not_block_following_message(self):
         self.processor.coordinator.nasa_repo = {"NASA_TEST": {"address": "0x8000"}}

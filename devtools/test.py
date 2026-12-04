@@ -27,8 +27,11 @@ string_bytearray = ['0x32', '0x00', '0x1A', '0x80', '0xFF', '0x00', '0x10', '0x0
 
 string_bytearray = ['0x32', '0x0', '0xe', '0x20', '0x1', '0x0', '0x63', '0x0', '0xff', '0xc0', '0x16', '0x16', '0x0', '0x8', '0xab', '0x34']
 
+string_bytearray = bytes.fromhex("32 00 16 10 00 00 B0 00 FF C0 14 DD 02 82 2E 00 48 82 36 00 1D E6 27 34")
+
 print("Byte array to parse:", string_bytearray)
 packet = NASAPacket()
-packet.parse(bytearray((int(b, 16) for b in string_bytearray)))
+packet.parse(bytearray(string_bytearray))
+#packet.parse(bytearray((int(b, 16) for b in string_bytearray)))
 print("Parsed NASA packet:")
 print(packet)
