@@ -4,7 +4,9 @@ import re
 import socket
 import yaml
 import gzip
+import queue
 import shutil
+import time
 from datetime import datetime
 import traceback
 
@@ -17,7 +19,7 @@ from .message_producer import MessageProducer
 from .structure_decoder import decode_structure
 from .nasa_packet import NASAPacket, AddressClassEnum 
 from .const import DOMAIN, DEVICE_ID, PLATFORM_SENSOR, PLATFORM_NUMBER, PLATFORM_SWITCH, PLATFORM_BINARY_SENSOR, PLATFORM_SELECT, LEGACY_INSTANCE_NAME, CONF_NAMING_SCHEME, NAMING_SCHEME_LEGACY
-from logging.handlers import TimedRotatingFileHandler
+from logging.handlers import QueueHandler, QueueListener, TimedRotatingFileHandler
 from pathlib import Path
 
 VALID_PLATFORMS = {
@@ -45,9 +47,11 @@ class _InstanceLoggerAdapter(logging.LoggerAdapter):
         return f"[{self.extra['instance']}] {msg}", kwargs
 
 
-EHS_PACKET_WORKERS = 5  # Anzahl paralleler Packet-Worker, anpassbar
+EHS_PACKET_WORKERS = 1
+EHS_PACKET_SLOW_DEBUG_SECONDS = 1.0
 EHS_PACKET_QUEUE_MAXSIZE = 100  # Maximale Queue-Größe
 EHS_PACKET_QUEUE_WARN_THRESHOLD = 0.8  # 80% Warnschwelle
+EHS_PACKET_QUEUE_WARN_INTERVAL = 10
 
 class EHSSentinelCoordinator(DataUpdateCoordinator):
     """Coordinator für EHS Sentinel, verwaltet Daten und Entitäten."""
@@ -77,6 +81,9 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
         self.running = True
         self.data = {}
         self._packet_logger = None
+        self._packet_log_listener = None
+        self._packet_log_queue_handler = None
+        self._packet_log_file_handler = None
         self._data_lock = asyncio.Lock()
         self._entity_adders = {}
         self._entity_factories = {}
@@ -91,6 +98,8 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
         self._tcp_polling_tasks = {}
         self._packet_queue = asyncio.Queue(maxsize=EHS_PACKET_QUEUE_MAXSIZE)
         self._packet_workers = []
+        self._last_packet_queue_warning = None
+        self._dropped_packets = 0
         self.stats = {
             "packets_read": 0,
             "packets_processed": 0,
@@ -450,6 +459,9 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
                 self._logger.info("Packet worker cancelled")
         self._packet_workers.clear()
 
+        if self._packet_log_listener is not None:
+            await self.hass.async_add_executor_job(self._stop_packet_logger_sync)
+
         self.producer = None
         self.processor = None
 
@@ -458,11 +470,9 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
     async def setup_packet_logger(self):
         return await self.hass.async_add_executor_job(self._setup_packet_logger_sync)
     
-    async def _log_packet(self, message: str):
+    def _log_packet(self, message: str):
         if self._packet_logger:
-            await self.hass.async_add_executor_job(
-                self._packet_logger.info, message
-            )
+            self._packet_logger.info(message)
     
     def _setup_packet_logger_sync(self):
         log_dir = Path(
@@ -470,7 +480,9 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
         )
         log_dir.mkdir(parents=True, exist_ok=True)
 
-        logger = logging.getLogger(f"{DOMAIN}.packet_logger")
+        logger = logging.getLogger(
+            f"{DOMAIN}.packet_logger.{self.config_entry.entry_id}"
+        )
         logger.setLevel(logging.INFO)
         logger.propagate = False # Verhindert doppelte Logs
 
@@ -502,12 +514,36 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
         handler.namer = namer
         handler.rotator = rotator
 
-        logger.addHandler(handler)
+        log_queue = queue.Queue()
+        queue_handler = QueueHandler(log_queue)
+        listener = QueueListener(log_queue, handler, respect_handler_level=True)
+        logger.addHandler(queue_handler)
+        listener.start()
+        self._packet_log_queue_handler = queue_handler
+        self._packet_log_file_handler = handler
+        self._packet_log_listener = listener
         return logger
+
+    def _stop_packet_logger_sync(self):
+        if self._packet_log_listener is not None:
+            self._packet_log_listener.stop()
+            self._packet_log_listener = None
+
+        if self._packet_logger is not None and self._packet_log_queue_handler is not None:
+            self._packet_logger.removeHandler(self._packet_log_queue_handler)
+        if self._packet_log_queue_handler is not None:
+            self._packet_log_queue_handler.close()
+            self._packet_log_queue_handler = None
+        if self._packet_log_file_handler is not None:
+            self._packet_log_file_handler.close()
+            self._packet_log_file_handler = None
+        self._packet_logger = None
 
     async def _tcp_loop(self):
         writer = None
         while self.running:
+            read_task = None
+            write_task = None
             try:
                 self._logger.info("Attempting to connect to TCP device...")
                 reader, writer = await asyncio.open_connection(self.ip, self.port)
@@ -527,27 +563,29 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
                         pass  # TCP_KEEPIDLE/INTVL/CNT not available on this platform
 
                 self.producer.set_writer(writer)
-                self._tcp_read_task = asyncio.create_task(self._tcp_read(reader))
-                self._tcp_write_task = asyncio.create_task(self._tcp_write())
+                read_task = asyncio.create_task(self._tcp_read(reader))
+                write_task = asyncio.create_task(self._tcp_write())
+                self._tcp_read_task = read_task
+                self._tcp_write_task = write_task
 
                 # Avoid awaiting _tcp_read_task directly. A direct await can keep
                 # _tcp_loop in cancelling state during HA shutdown when the reader
                 # does not unwind quickly enough.
-                while self.running and self._tcp_read_task and not self._tcp_read_task.done():
+                while self.running and not read_task.done():
                     await asyncio.sleep(0.5)
 
-                if self._tcp_read_task and not self._tcp_read_task.done():
-                    await self._cancel_task(self._tcp_read_task, "TCP read task")
+                if not read_task.done():
+                    await self._cancel_task(read_task, "TCP read task")
 
-                if self._tcp_read_task and self._tcp_read_task.done() and not self._tcp_read_task.cancelled():
-                    read_exc = self._tcp_read_task.exception()
+                if read_task.done() and not read_task.cancelled():
+                    read_exc = read_task.exception()
                     if read_exc is not None:
                         raise read_exc
 
-                if not self._tcp_write_task.done():
-                    self._tcp_write_task.cancel()
+                if write_task is not None and not write_task.done():
+                    write_task.cancel()
                     try:
-                        await self._tcp_write_task
+                        await write_task
                     except asyncio.CancelledError:
                         pass
             except (ConnectionRefusedError, ConnectionResetError, OSError) as e:
@@ -556,9 +594,9 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
             except asyncio.CancelledError:
                 self._logger.info("TCP loop cancelled")
                 await self._abort_tcp_reader()
-                await self._cancel_task(self._tcp_read_task, "TCP read task")
+                await self._cancel_task(read_task, "TCP read task")
                 self._tcp_read_task = None
-                await self._cancel_task(self._tcp_write_task, "TCP write task")
+                await self._cancel_task(write_task, "TCP write task")
                 self._tcp_write_task = None
                 break
             except Exception as e:
@@ -577,6 +615,13 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
                     writer = None
                     if self._tcp_writer is not None:
                         self._tcp_writer = None
+
+                await self._cancel_task(read_task, "TCP read task")
+                await self._cancel_task(write_task, "TCP write task")
+                if self._tcp_read_task is read_task:
+                    self._tcp_read_task = None
+                if self._tcp_write_task is write_task:
+                    self._tcp_write_task = None
 
                 if self._tcp_reader is not None:
                     self._tcp_reader = None
@@ -700,50 +745,45 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
 
     async def _tcp_read(self, reader: asyncio.StreamReader):
         self._logger.info("Starting TCP read task")
-        prev_byte = 0x00
+        prev_byte = 0
         packet_started = False
         data = bytearray()
         packet_size = 0
-        idle_timeouts = 0
         try:
             while self.running:
                 try:
-                    current_byte = await asyncio.wait_for(reader.read(1), timeout=1)
-                    idle_timeouts = 0
+                    chunk = await asyncio.wait_for(reader.read(4096), timeout=30)
                 except asyncio.TimeoutError:
-                    idle_timeouts += 1
-                    if idle_timeouts >= 30:
-                        _LOGGER.warning("TCP read: No data received for 30 s, assuming dead connection")
-                        break
-                    continue
-                if not current_byte:
+                    self._logger.warning("TCP read: No data received for 30 s, assuming dead connection")
+                    break
+                if not chunk:
                     self._logger.warning("TCP read: Connection closed by remote")
                     break  # Verbindung beendet
 
-                if current_byte:
+                for current_byte in chunk:
                     if packet_started:
-                        data.extend(current_byte)
+                        data.append(current_byte)
                         if len(data) == 3:
                             packet_size = ((data[1] << 8) | data[2]) + 2
 
                         if packet_size <= len(data):
                             await self._inc_stat("packets_read")
-                            if current_byte == b'\x34':
-                                asyncio.create_task(self.process_buffer(data))
+                            if current_byte == 0x34:
+                                self.process_buffer(data)
                             else:
                                 self._logger.debug("Packet does not end properly, skip it...")
 
                             data = bytearray()
                             packet_started = False
 
-                    if current_byte == b'\x00' and prev_byte == b'\x32':
+                    if current_byte == 0x00 and prev_byte == 0x32 and not packet_started:
                         packet_started = True
-                        data.extend(prev_byte)
-                        data.extend(current_byte)
+                        data = bytearray((prev_byte, current_byte))
 
                     prev_byte = current_byte
         except asyncio.CancelledError:
             self._logger.info("TCP read task cancelled")
+            raise
         except Exception as e:
             self._logger.error(f"Error in TCP read loop: {e}")
             self._logger.error(traceback.format_exc())
@@ -757,9 +797,11 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
             try:
                 buffer = await self._packet_queue.get()
                 try:
-                    await asyncio.wait_for(self.process_packet(buffer), timeout=3)
-                except asyncio.TimeoutError:
-                    self._logger.warning("process_packet timeout, packet verworfen")
+                    started = time.monotonic()
+                    await self.process_packet(buffer)
+                    duration = time.monotonic() - started
+                    if duration > EHS_PACKET_SLOW_DEBUG_SECONDS:
+                        self._logger.debug("process_packet took %.2f s", duration)
                 except Exception:
                     self._logger.exception("Error in packet worker")
                 finally:
@@ -767,19 +809,46 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
             except asyncio.CancelledError:
                 break
 
-    async def process_buffer(self, buffer):
+    def _warn_packet_queue(self, qsize, dropped=False):
+        now = asyncio.get_running_loop().time()
+        if dropped:
+            self._dropped_packets += 1
+            if self._dropped_packets == 1 or self._dropped_packets % 100 == 0:
+                self._logger.warning(
+                    "Packet-Queue voll (%s/%s), insgesamt %s Pakete verworfen",
+                    qsize,
+                    EHS_PACKET_QUEUE_MAXSIZE,
+                    self._dropped_packets,
+                )
+            return
+
+        if (
+            self._last_packet_queue_warning is not None
+            and now - self._last_packet_queue_warning < EHS_PACKET_QUEUE_WARN_INTERVAL
+        ):
+            return
+
+        self._last_packet_queue_warning = now
+        self._logger.warning(
+            "Packet-Queue zu %s/%s belegt!",
+            qsize,
+            EHS_PACKET_QUEUE_MAXSIZE,
+        )
+
+    def process_buffer(self, buffer):
         if buffer and len(buffer) > 14:
             for i in range(0, len(buffer)):
                 if buffer[i] == 0x32:
-                    if (len(buffer[i:]) > 14):
-                        # Queue-Überwachung
+                    if len(buffer) - i > 14:
+                        try:
+                            self._packet_queue.put_nowait(bytes(buffer[i:]))
+                        except asyncio.QueueFull:
+                            self._warn_packet_queue(self._packet_queue.qsize(), dropped=True)
+                            return
+
                         qsize = self._packet_queue.qsize()
                         if qsize >= EHS_PACKET_QUEUE_MAXSIZE * EHS_PACKET_QUEUE_WARN_THRESHOLD:
-                            self._logger.warning(f"Packet-Queue zu {qsize}/{EHS_PACKET_QUEUE_MAXSIZE} belegt!")
-                        if qsize >= EHS_PACKET_QUEUE_MAXSIZE:
-                            self._logger.error("Packet-Queue voll, Packet verworfen!")
-                            return 
-                        await self._packet_queue.put(buffer[i:])
+                            self._warn_packet_queue(qsize)
                     else:
                         self._logger.debug(f"Packet too short, skip processing: {len(buffer)}")
                     break
@@ -798,9 +867,7 @@ class EHSSentinelCoordinator(DataUpdateCoordinator):
                     self._logger.info(f"Auto-detected Outdoor Unit Address: {self.outdoor_address['class']:02X}.{self.outdoor_address['channel']:02X}.{self.outdoor_address['address']:02X}")
                 
                 # Schreibe Packet logs
-                await self._log_packet(
-                        " ".join(f"{b:02X}" for b in buffer)
-                    )
+                self._log_packet(" ".join(f"{b:02X}" for b in buffer))
 
                 # verarbeite die Nachricht
                 await self.processor.process_message(nasa_packet)

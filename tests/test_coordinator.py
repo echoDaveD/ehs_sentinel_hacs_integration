@@ -3,13 +3,20 @@
 import ast
 import asyncio
 from datetime import datetime, timedelta
+import gzip
 import logging
 from pathlib import Path
+import queue
 import re
+import shutil
 from types import SimpleNamespace
 import traceback
+from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+
+from logging.handlers import QueueHandler, QueueListener, TimedRotatingFileHandler
 
 import yaml
 
@@ -24,7 +31,10 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.registry = Mock()
         self.namespace = {
             "asyncio": asyncio, "datetime": datetime, "logging": logging, "re": re,
-            "yaml": yaml, "traceback": traceback, "DataUpdateCoordinator": object,
+            "yaml": yaml, "traceback": traceback, "queue": queue, "time": time, "Path": Path,
+            "gzip": gzip, "shutil": shutil, "QueueHandler": QueueHandler,
+            "QueueListener": QueueListener, "TimedRotatingFileHandler": TimedRotatingFileHandler,
+            "DataUpdateCoordinator": object,
             "DeviceInfo": dict, "DOMAIN": "ehs_sentinel", "DEVICE_ID": "test",
             "PLATFORM_SENSOR": "sensor", "PLATFORM_NUMBER": "number",
             "PLATFORM_SWITCH": "switch", "PLATFORM_BINARY_SENSOR": "binary_sensor",
@@ -36,10 +46,17 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = object.__new__(self.namespace["EHSSentinelCoordinator"])
         self.coordinator._logger = Mock()
         self.coordinator.hass = Mock()
+        self.coordinator._packet_logger = None
+        self.coordinator._packet_log_listener = None
+        self.coordinator._packet_log_queue_handler = None
+        self.coordinator._packet_log_file_handler = None
         self.coordinator.data = {"sensor": {}}
         self.coordinator._data_lock = asyncio.Lock()
         self.coordinator._stats_lock = asyncio.Lock()
-        self.coordinator.stats = {"packets_requested": 0}
+        self.coordinator.stats = {"packets_read": 0, "packets_requested": 0}
+        self.coordinator._packet_queue = asyncio.Queue(maxsize=100)
+        self.coordinator._last_packet_queue_warning = None
+        self.coordinator._dropped_packets = 0
         self.coordinator._write_confirmations = {}
         self.coordinator._read_confirmations = {}
         self.coordinator._warned_unknown_entities = set()
@@ -175,6 +192,114 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*(self.coordinator._inc_stat("packets_requested") for _ in range(100)))
 
         self.assertEqual(self.coordinator.stats["packets_requested"], 100)
+
+    def test_packet_logging_does_not_schedule_executor_work(self):
+        self.coordinator._packet_logger = Mock()
+
+        self.coordinator._log_packet("packet")
+
+        self.coordinator._packet_logger.info.assert_called_once_with("packet")
+        self.coordinator.hass.async_add_executor_job.assert_not_called()
+
+    def test_packet_logger_flushes_and_stops_its_listener(self):
+        with TemporaryDirectory() as temp_dir:
+            self.coordinator.hass.config.path.side_effect = (
+                lambda *parts: str(Path(temp_dir).joinpath(*parts))
+            )
+            self.coordinator.config_entry = SimpleNamespace(entry_id="test", title="test")
+            self.coordinator._packet_logger = self.coordinator._setup_packet_logger_sync()
+
+            try:
+                self.coordinator._log_packet("packet")
+            finally:
+                self.coordinator._stop_packet_logger_sync()
+
+            packet_log = Path(temp_dir, "www", "ehs_sentinel", "logs", "packet_test.log")
+            self.assertIn("packet", packet_log.read_text(encoding="utf-8"))
+            self.assertIsNone(self.coordinator._packet_log_listener)
+
+    async def test_process_buffer_drops_full_queue_without_blocking_and_throttles_warning(self):
+        packet = bytearray([0x32] + [0x00] * 14)
+        for _ in range(self.coordinator._packet_queue.maxsize):
+            self.coordinator._packet_queue.put_nowait(b"queued")
+        self.coordinator._last_packet_queue_warning = asyncio.get_running_loop().time()
+
+        self.coordinator.process_buffer(packet)
+        self.coordinator.process_buffer(packet)
+
+        self.assertEqual(self.coordinator._packet_queue.qsize(), 100)
+        self.assertEqual(self.coordinator._dropped_packets, 2)
+        self.coordinator._logger.warning.assert_called_once()
+
+    async def test_packet_worker_processes_without_timeout_cancellation(self):
+        processed = asyncio.Event()
+
+        async def process_packet(_buffer):
+            processed.set()
+
+        self.coordinator.process_packet = process_packet
+        worker = asyncio.create_task(self.coordinator._packet_worker())
+        self.coordinator._packet_queue.put_nowait(b"packet")
+        try:
+            with patch.object(asyncio, "wait_for", wraps=asyncio.wait_for) as wait_for:
+                await processed.wait()
+                self.coordinator.running = False
+                if not worker.done():
+                    worker.cancel()
+                try:
+                    await worker
+                except asyncio.CancelledError:
+                    pass
+
+            wait_for.assert_not_called()
+        finally:
+            if not worker.done():
+                worker.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await worker
+
+    async def test_packet_worker_debug_logs_slow_processing(self):
+        async def slow_process_packet(_buffer):
+            self.coordinator.running = False
+
+        self.coordinator.process_packet = slow_process_packet
+        self.coordinator._packet_queue.put_nowait(b"packet")
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0.0, 2.0]))
+
+        with patch.dict(self.namespace, {"time": clock}):
+            await self.coordinator._packet_worker()
+
+        self.coordinator._logger.debug.assert_any_call("process_packet took %.2f s", 2.0)
+
+    async def test_tcp_read_consumes_blocks_and_queues_complete_frames(self):
+        payload = [0x01] * 4 + [0x32, 0x00] + [0x01] * 6
+        packet = bytes([0x32, 0x00, 14] + payload + [0x34])
+        reader = SimpleNamespace(read=AsyncMock(side_effect=[packet, b""]))
+
+        await self.coordinator._tcp_read(reader)
+
+        self.assertEqual(reader.read.await_count, 2)
+        self.assertEqual(
+            [call.args for call in reader.read.await_args_list],
+            [(4096,), (4096,)],
+        )
+        self.assertEqual(self.coordinator._packet_queue.get_nowait(), packet)
+        self.assertEqual(self.coordinator.stats["packets_read"], 1)
+
+    async def test_tcp_read_propagates_cancellation(self):
+        started = asyncio.Event()
+
+        async def blocked_read(_size):
+            started.set()
+            await asyncio.Event().wait()
+
+        reader = SimpleNamespace(read=blocked_read)
+        task = asyncio.create_task(self.coordinator._tcp_read(reader))
+        await started.wait()
+        task.cancel()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
     async def test_stop_closes_transports_and_cancels_all_owned_tasks(self):
         tasks = [asyncio.create_task(asyncio.Event().wait()) for _ in range(6)]
