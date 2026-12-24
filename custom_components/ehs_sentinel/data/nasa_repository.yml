@@ -9126,11 +9126,12 @@ NASA_EHSSENTINEL_DAILY_GENERATED_POWER:
   description: Current Day Generated Power
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9141,11 +9142,12 @@ NASA_EHSSENTINEL_DAILY_CONSUMED_POWER:
   description: Current Day Consumed Power
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9216,11 +9218,12 @@ NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_DHW_MODE:
   description: Total Consumed Power in DHW Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9231,11 +9234,12 @@ NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE:
   description: Total Consumed Power in Heat Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9246,11 +9250,12 @@ NASA_EHSSENTINEL_DAILY_CONSUMED_POWER_DHW_MODE:
   description: Current Day Consumed Power in DHW Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9261,11 +9266,12 @@ NASA_EHSSENTINEL_DAILY_CONSUMED_POWER_HEAT_MODE:
   description: Current Day Consumed Power in Heat Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9276,11 +9282,12 @@ NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_DHW_MODE:
   description: Total Generated Power in DHW Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9291,11 +9298,12 @@ NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_HEAT_MODE:
   description: Total Generated Power in Heat Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9306,11 +9314,12 @@ NASA_EHSSENTINEL_DAILY_GENERATED_POWER_DHW_MODE:
   description: Current Day Generated Power in DHW Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
@@ -9321,11 +9330,12 @@ NASA_EHSSENTINEL_DAILY_GENERATED_POWER_HEAT_MODE:
   description: Current Day Generated Power in Heat Mode
   hass_opts:
     known: true
+    device_class: energy
     default_platform: sensor
     platform:
       type: number
       mode: slider
-    state_class: measurement
+    state_class: total_increasing
     unit: kWh
     writable: false
   remarks: Custom Measurment
