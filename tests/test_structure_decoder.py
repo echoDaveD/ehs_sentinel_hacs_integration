@@ -113,6 +113,26 @@ class RepositoryDecoderTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=[method], type_ignores=[]), "coordinator.py", "exec"), namespace)
         self.determine_value = namespace["determine_value"]
 
+    def test_energy_counter_metadata_supports_long_term_statistics(self):
+        energy_counters = (
+            "NASA_EHSSENTINEL_DAILY_GENERATED_POWER",
+            "NASA_EHSSENTINEL_DAILY_GENERATED_POWER_HEAT_MODE",
+            "NASA_EHSSENTINEL_DAILY_GENERATED_POWER_DHW_MODE",
+            "NASA_EHSSENTINEL_DAILY_CONSUMED_POWER",
+            "NASA_EHSSENTINEL_DAILY_CONSUMED_POWER_HEAT_MODE",
+            "NASA_EHSSENTINEL_DAILY_CONSUMED_POWER_DHW_MODE",
+            "NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_HEAT_MODE",
+            "NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_DHW_MODE",
+            "NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE",
+            "NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_DHW_MODE",
+        )
+        for name in energy_counters:
+            with self.subTest(name=name):
+                options = self.repository[name]["hass_opts"]
+                self.assertEqual(options["device_class"], "energy")
+                self.assertEqual(options["state_class"], "total_increasing")
+                self.assertEqual(options["unit"], "kWh")
+
     async def test_configured_repository_messages(self):
         cases = (
             ("NASA_OUTDOOR_MODELINFORMATION", "0008000efe", "8/14/0xFE"),

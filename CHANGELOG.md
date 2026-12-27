@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+* Mark the daily and per-mode energy counters as `total_increasing` energy sensors for long-term statistics. Existing Home Assistant statistics may need repair after upgrading; manually increasing a counter will count as energy in that period.
+
 ## [2.2.6](https://github.com/echoDaveD/ehs_sentinel_hacs_integration/compare/v2.2.5...v2.2.6) (2026-12-04)
 
 
