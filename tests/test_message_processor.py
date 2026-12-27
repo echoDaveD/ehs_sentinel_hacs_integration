@@ -103,8 +103,53 @@ class DerivedSensorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.processor.value_store["NASA_EHSSENTINEL_START_COUNTER"]["val"], 987)
         self.assertIsInstance(self.processor.value_store["NASA_EHSSENTINEL_START_COUNTER"]["val"], int)
-        self.assertEqual(self.processor.value_store["NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE"]["val"], 1234.57)
+        self.assertEqual(self.processor.value_store["NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE"]["val"], 1234.567)
         self.assertNotIn("NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE", self.processor._missing_mode_totals)
+
+    async def test_energy_deltas_preserve_one_wh_resolution(self):
+        cases = (
+            (
+                "NASA_OUTDOOR_CONTROL_WATTMETER_ALL_UNIT_ACCUM",
+                "NASA_EHSSENTINEL_DAILY_CONSUMED_POWER",
+                "NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_HEAT_MODE",
+                100,
+            ),
+            (
+                "LVAR_IN_TOTAL_GENERATED_POWER",
+                "NASA_EHSSENTINEL_DAILY_GENERATED_POWER",
+                "NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_HEAT_MODE",
+                300,
+            ),
+        )
+        for source, daily_name, total_heat_name, initial_total in cases:
+            with self.subTest(source=source):
+                self.setUp()
+                self.restore_mode_totals()
+                self.enable_protocol_processing()
+                self.processor.value_store[source] = {
+                    "val": 10, "dt": "2026-11-07T13:09:19",
+                }
+                daily_key = self.processor._normalize_name(daily_name)
+                clock = Mock(wraps=datetime)
+                clock.now.side_effect = (
+                    datetime(2026, 11, 7, 13, 10, 19) + timedelta(seconds=offset)
+                    for offset in range(100)
+                )
+
+                with patch.dict(self.namespace, {"datetime": clock}):
+                    await self.processor.protocol_message(source, 10.003)
+                    await self.processor.protocol_message(source, 10.007)
+
+                self.assertEqual(self.processor.value_store[daily_name]["val"], 0.007)
+                self.assertEqual(
+                    self.processor.value_store[total_heat_name]["val"],
+                    initial_total + 0.007,
+                )
+                self.assertEqual(
+                    self.processor.coordinator.data["sensor"][daily_key]["value"],
+                    0.007,
+                )
+                self.processor._logger.error.assert_not_called()
 
     async def test_set_counter_value_rejects_non_counter(self):
         with self.assertRaises(ValueError):
@@ -482,8 +527,8 @@ class DerivedSensorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.processor.value_store[dhw]["val"], 100)
         self.assertEqual(self.processor.value_store[heat]["val"], 101)
         self.assertEqual(self.processor.value_store[daily_dhw]["val"], 0)
-        self.assertEqual(self.processor.value_store[daily_heat]["val"], 1)
-        self.assertEqual(self.processor.value_store[daily]["val"], 1)
+        self.assertEqual(self.processor.value_store[daily_heat]["val"], 0.999)
+        self.assertEqual(self.processor.value_store[daily]["val"], 0.999)
 
     async def test_meter_rollback_is_ignored_then_positive_deltas_resume(self):
         self.restore_mode_totals()

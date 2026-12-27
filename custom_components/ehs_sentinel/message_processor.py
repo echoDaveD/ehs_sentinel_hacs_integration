@@ -30,6 +30,16 @@ DELTA_SOURCES = {
     ),
 }
 
+ENERGY_SOURCES = (
+    'NASA_OUTDOOR_CONTROL_WATTMETER_ALL_UNIT_ACCUM',
+    'LVAR_IN_TOTAL_GENERATED_POWER',
+)
+ENERGY_COUNTERS = frozenset(
+    key
+    for source in ENERGY_SOURCES
+    for key in (source, *DELTA_SOURCES[source])
+)
+
 COP_MAP = {"NASA_EHSSENTINEL_COP": ("LVAR_IN_GENERATED_POWER_LAST_MINUTE", "NASA_OUTDOOR_CONTROL_WATTMETER_ALL_UNIT"),
             "NASA_EHSSENTINEL_TOTAL_COP": ("LVAR_IN_TOTAL_GENERATED_POWER", "NASA_OUTDOOR_CONTROL_WATTMETER_ALL_UNIT_ACCUM"),
             "NASA_EHSSENTINEL_TOTAL_COP_DHW_MODE": ("NASA_EHSSENTINEL_TOTAL_GENERATED_POWER_DHW_MODE", "NASA_EHSSENTINEL_TOTAL_CONSUMED_POWER_DHW_MODE"),
@@ -241,7 +251,7 @@ class MessageProcessor:
         ## Endgültige Verarbeitung: Normalisieren, im Coordinator aktualisieren und HA-Status aktualisieren
         
         # Normalisiere den Wert, falls erforderlich
-        value = self._normalize_value(msgvalue)
+        value = self._normalize_value(msgname, msgvalue)
         payload = {"value": value, "nasa_name": msgname}
 
         # Füge nasa_last_seen hinzu, wenn force_refresh aktiviert ist
@@ -489,22 +499,23 @@ class MessageProcessor:
         old_dt = datetime.fromisoformat(old['dt'])
         new_dt = datetime.fromisoformat(dt)
         delta_time = (new_dt - old_dt).total_seconds()
-        delta = round(msgvalue - old['val'], 2)
+        precision = 3 if msgname in ENERGY_COUNTERS else 2
+        delta = round(msgvalue - old['val'], precision)
         if delta < 0 or delta_time <= 0:
             return
         total_delta = 0 if skip_total_delta else delta
         daily_delta = 0 if skip_daily_delta else delta
         day_start = new_dt.replace(hour=0, minute=0, second=0, microsecond=0)
         if old_dt < day_start:
-            daily_delta = round(daily_delta * (new_dt - day_start).total_seconds() / delta_time, 2)
+            daily_delta = round(daily_delta * (new_dt - day_start).total_seconds() / delta_time, precision)
 
         target_dhw, target_heat, daily_dhw, daily_heat, daily = DELTA_SOURCES[msgname]
         try:
             dhw_val = self.value_store.get(target_dhw, {}).get('val')
             heat_val = self.value_store.get(target_heat, {}).get('val')
-            daily_dhw_val = round(self.value_store.get(daily_dhw, {}).get('val', 0) or 0, 2)
-            daily_heat_val = round(self.value_store.get(daily_heat, {}).get('val', 0) or 0, 2)
-            daily_val = round(self.value_store.get(daily, {}).get('val', 0) or 0, 2)
+            daily_dhw_val = round(self.value_store.get(daily_dhw, {}).get('val', 0) or 0, precision)
+            daily_heat_val = round(self.value_store.get(daily_heat, {}).get('val', 0) or 0, precision)
+            daily_val = round(self.value_store.get(daily, {}).get('val', 0) or 0, precision)
         except Exception as e:
             self._logger.error(f"Error retrieving values for mode delta calculation: {e}")
             return
@@ -519,16 +530,16 @@ class MessageProcessor:
         today_start = max(old_dt, day_start)
         daily_durations = self._mode_durations(today_start, new_dt)
         daily_seconds = (new_dt - today_start).total_seconds()
-        total_dhw_delta = round(total_delta * durations[True] / delta_time, 2)
-        total_heat_delta = round(total_delta - total_dhw_delta, 2)
-        daily_dhw_delta = round(daily_delta * daily_durations[True] / daily_seconds, 2) if daily_seconds > 0 else 0
-        daily_heat_delta = round(daily_delta - daily_dhw_delta, 2)
+        total_dhw_delta = round(total_delta * durations[True] / delta_time, precision)
+        total_heat_delta = round(total_delta - total_dhw_delta, precision)
+        daily_dhw_delta = round(daily_delta * daily_durations[True] / daily_seconds, precision) if daily_seconds > 0 else 0
+        daily_heat_delta = round(daily_delta - daily_dhw_delta, precision)
         if dhw_val is not None:
-            await self.protocol_message(target_dhw, round(dhw_val + (0 if target_dhw in skip_targets else total_dhw_delta), 2))
+            await self.protocol_message(target_dhw, round(dhw_val + (0 if target_dhw in skip_targets else total_dhw_delta), precision))
         if heat_val is not None:
-            await self.protocol_message(target_heat, round(heat_val + (0 if target_heat in skip_targets else total_heat_delta), 2))
-        await self.protocol_message(daily_dhw, round(daily_dhw_val + daily_dhw_delta, 2))
-        await self.protocol_message(daily_heat, round(daily_heat_val + daily_heat_delta, 2))
+            await self.protocol_message(target_heat, round(heat_val + (0 if target_heat in skip_targets else total_heat_delta), precision))
+        await self.protocol_message(daily_dhw, round(daily_dhw_val + daily_dhw_delta, precision))
+        await self.protocol_message(daily_heat, round(daily_heat_val + daily_heat_delta, precision))
             
 
     async def _handle_operation_status(self, msgvalue):
@@ -559,9 +570,9 @@ class MessageProcessor:
             return opts['platform']['type']
         return opts['default_platform']
 
-    def _normalize_value(self, value):
+    def _normalize_value(self, msgname, value):
         if isinstance(value, float):
-            return round(value, 2)
+            return round(value, 3 if msgname in ENERGY_COUNTERS else 2)
         return value
     
     def search_nasa_table(self, address, source_address_class=None):
@@ -597,7 +608,9 @@ class MessageProcessor:
     async def _set_counter_value(self, counter_name, value):
         if counter_name not in SETTABLE_COUNTERS:
             raise ValueError(f"{counter_name} is not a settable counter")
-        value = int(value) if counter_name in INTEGER_COUNTERS else round(float(value), 2)
+        value = int(value) if counter_name in INTEGER_COUNTERS else round(
+            float(value), 3 if counter_name in ENERGY_COUNTERS else 2
+        )
         self._missing_mode_totals.discard(counter_name)
         await self.protocol_message(counter_name, value)
         self._logger.info(f"Counter {counter_name} set to {value}")
